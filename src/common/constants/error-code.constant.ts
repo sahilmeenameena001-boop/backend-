@@ -1,0 +1,41 @@
+/**
+ * Stable error codes shared with every client.
+ *
+ * These are part of the public API contract: messages may be reworded freely, but a
+ * code must not change meaning once shipped, because dashboards and the mobile app
+ * branch on it.
+ */
+export const ErrorCode = {
+  // Generic
+  INTERNAL_ERROR: 'INTERNAL_ERROR',
+  VALIDATION_ERROR: 'VALIDATION_ERROR',
+  BAD_REQUEST: 'BAD_REQUEST',
+  NOT_FOUND: 'NOT_FOUND',
+  CONFLICT: 'CONFLICT',
+  UNPROCESSABLE: 'UNPROCESSABLE_ENTITY',
+  RATE_LIMITED: 'RATE_LIMIT_EXCEEDED',
+  TIMEOUT: 'REQUEST_TIMEOUT',
+  PAYLOAD_TOO_LARGE: 'PAYLOAD_TOO_LARGE',
+
+  // Authentication and authorisation
+  UNAUTHORIZED: 'UNAUTHORIZED',
+  FORBIDDEN: 'FORBIDDEN',
+  INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
+  TOKEN_EXPIRED: 'TOKEN_EXPIRED',
+  TOKEN_INVALID: 'TOKEN_INVALID',
+  TOKEN_REUSED: 'TOKEN_REUSE_DETECTED',
+  EMAIL_NOT_VERIFIED: 'EMAIL_NOT_VERIFIED',
+  ACCOUNT_DISABLED: 'ACCOUNT_DISABLED',
+  INSUFFICIENT_PERMISSIONS: 'INSUFFICIENT_PERMISSIONS',
+
+  // Domain
+  RESOURCE_EXISTS: 'RESOURCE_ALREADY_EXISTS',
+  INVALID_STATE_TRANSITION: 'INVALID_STATE_TRANSITION',
+  DEPENDENCY_EXISTS: 'DEPENDENT_RESOURCES_EXIST',
+
+  // Integration
+  WEBHOOK_SIGNATURE_INVALID: 'WEBHOOK_SIGNATURE_INVALID',
+  EXTERNAL_SERVICE_ERROR: 'EXTERNAL_SERVICE_ERROR',
+} as const;
+
+export type ErrorCodeValue = (typeof ErrorCode)[keyof typeof ErrorCode];

@@ -6,17 +6,17 @@ public website, a future mobile app, and internal services. Blog content is gene
 
 ## Stack
 
-| Concern | Choice |
-| ------- | ------ |
-| Runtime | Node.js 24 · TypeScript (strict) |
-| Framework | NestJS |
-| Database | PostgreSQL · Prisma ORM |
-| Auth | JWT access + rotating refresh tokens, RBAC |
-| Cache / Queue | Redis · BullMQ |
-| Docs | Swagger / OpenAPI |
-| Logging | Winston, structured with correlation IDs |
-| Tests | Jest (unit + e2e) |
-| Delivery | Docker · docker-compose · GitHub Actions |
+| Concern       | Choice                                     |
+| ------------- | ------------------------------------------ |
+| Runtime       | Node.js 24 · TypeScript (strict)           |
+| Framework     | NestJS                                     |
+| Database      | PostgreSQL · Prisma ORM                    |
+| Auth          | JWT access + rotating refresh tokens, RBAC |
+| Cache / Queue | Redis · BullMQ                             |
+| Docs          | Swagger / OpenAPI                          |
+| Logging       | Winston, structured with correlation IDs   |
+| Tests         | Jest (unit + e2e)                          |
+| Delivery      | Docker · docker-compose · GitHub Actions   |
 
 ## Capabilities
 
@@ -31,22 +31,63 @@ The build runs in seven reviewable phases. See
 **[docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)** for the full plan, architecture
 decisions, and current progress.
 
-| Phase | Scope | Status |
-| ----- | ----- | ------ |
-| 0 | Repository & plan | ✅ Complete |
-| 1 | Foundation & architecture | ⏳ Next |
-| 2 | Data layer (Prisma schema, migrations, seed) | Pending |
-| 3 | Auth, RBAC & users | Pending |
-| 4 | Content core (categories, tags, blogs, media) | Pending |
-| 5 | Platform services (dashboard, settings, notifications, logs) | Pending |
-| 6 | n8n integration | Pending |
-| 7 | Hardening & delivery | Pending |
+| Phase | Scope                                                        | Status                         |
+| ----- | ------------------------------------------------------------ | ------------------------------ |
+| 0     | Repository & plan                                            | ✅ Complete                    |
+| 1     | Foundation & architecture                                    | ✅ Complete                    |
+| 2     | Data layer (Prisma schema, migrations, seed)                 | ⏳ Next — needs `DATABASE_URL` |
+| 3     | Auth, RBAC & users                                           | Pending                        |
+| 4     | Content core (categories, tags, blogs, media)                | Pending                        |
+| 5     | Platform services (dashboard, settings, notifications, logs) | Pending                        |
+| 6     | n8n integration                                              | Pending                        |
+| 7     | Hardening & delivery                                         | Pending                        |
 
 ## Getting started
 
-Setup instructions land with Phase 1, once the application scaffold exists.
+Requirements: Node.js 22+, a PostgreSQL 15+ database (hosted or local, required from Phase 2),
+and Redis from Phase 5.
 
-Requirements: Node.js 24+, a PostgreSQL 15+ database (hosted or local), and Redis from Phase 5.
+```bash
+npm install
+cp .env.example .env      # fill in COOKIE_SECRET (32+ chars)
+npm run start:dev
+```
+
+| URL                                      | Purpose           |
+| ---------------------------------------- | ----------------- |
+| `http://localhost:3000/api/v1`           | API base path     |
+| `http://localhost:3000/api/docs`         | Swagger reference |
+| `http://localhost:3000/api/health`       | Liveness probe    |
+| `http://localhost:3000/api/health/ready` | Readiness probe   |
+
+### Scripts
+
+| Command             | Does                            |
+| ------------------- | ------------------------------- |
+| `npm run start:dev` | Watch-mode development server   |
+| `npm run build`     | Compile to `dist/`              |
+| `npm run typecheck` | `tsc --noEmit`                  |
+| `npm run lint`      | ESLint, zero warnings tolerated |
+| `npm test`          | Unit tests                      |
+| `npm run test:e2e`  | End-to-end tests                |
+| `npm run verify`    | Typecheck + lint + unit tests   |
+
+### Response format
+
+Every endpoint returns the same envelope. Clients branch on `error.code`, which is stable,
+never on the message text.
+
+```jsonc
+// success
+{ "success": true, "data": { }, "meta": { }, "timestamp": "…", "path": "…", "requestId": "…" }
+
+// failure
+{ "success": false, "error": { "code": "NOT_FOUND", "message": "…", "details": [] },
+  "timestamp": "…", "path": "…", "requestId": "…" }
+```
+
+Every response also carries an `x-request-id` header matching `requestId`, so a reported
+failure maps to an exact log line.
 
 ## Conventions
 

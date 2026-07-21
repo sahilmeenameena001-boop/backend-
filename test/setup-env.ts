@@ -1,0 +1,17 @@
+/**
+ * Environment for end-to-end runs, applied before any module is imported.
+ *
+ * Set here rather than in a committed `.env.test` so the suite is hermetic: it cannot
+ * accidentally pick up a developer's local database URL or secrets.
+ */
+process.env.NODE_ENV = 'test';
+// No PORT: supertest binds an ephemeral socket itself and never reads this value.
+process.env.APP_NAME = 'CMS Backend (test)';
+process.env.APP_URL = 'http://localhost:3000';
+process.env.API_PREFIX = 'api';
+process.env.LOG_LEVEL = 'error';
+process.env.CORS_ORIGINS = 'http://localhost:3000';
+process.env.COOKIE_SECRET = 'test-cookie-secret-value-at-least-32-chars';
+process.env.SWAGGER_ENABLED = 'false';
+// Generous, so a slow CI machine does not trip the limiter mid-suite.
+process.env.THROTTLE_LIMIT = '10000';

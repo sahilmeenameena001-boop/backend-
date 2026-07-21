@@ -1,6 +1,6 @@
 # Enterprise CMS Backend — Implementation Plan
 
-**Status:** Phase 0 complete · Phase 1 pending approval
+**Status:** Phases 0–1 complete · Phase 2 pending approval and a `DATABASE_URL`
 **Stack:** NestJS · TypeScript · PostgreSQL · Prisma · Redis · BullMQ · Docker
 
 ---
@@ -12,16 +12,16 @@ round-trips than it creates safety, so related milestones are grouped into **7 p
 phase is independently reviewable, leaves the build green, and ends with a commit pushed to
 `origin/main`.
 
-| Phase | CLAUDE.md milestones |
-| ----- | -------------------- |
-| 0 — Repository & Plan | — |
-| 1 — Foundation & Architecture | 1, 2, 3 |
-| 2 — Data Layer | 4, 5 |
-| 3 — Auth, RBAC & Users | 6, 7, 8 |
-| 4 — Content Core | 9, 10, 11, 12 |
-| 5 — Platform Services | 13, 14, 15, 16 |
-| 6 — n8n Integration | 17 |
-| 7 — Hardening & Delivery | 18, 19, 20, 21 |
+| Phase                         | CLAUDE.md milestones |
+| ----------------------------- | -------------------- |
+| 0 — Repository & Plan         | —                    |
+| 1 — Foundation & Architecture | 1, 2, 3              |
+| 2 — Data Layer                | 4, 5                 |
+| 3 — Auth, RBAC & Users        | 6, 7, 8              |
+| 4 — Content Core              | 9, 10, 11, 12        |
+| 5 — Platform Services         | 13, 14, 15, 16       |
+| 6 — n8n Integration           | 17                   |
+| 7 — Hardening & Delivery      | 18, 19, 20, 21       |
 
 **Definition of done for every phase:** typecheck passes · lint passes · tests pass ·
 Swagger reflects the new surface · migrations apply cleanly · changes committed and pushed ·
@@ -31,13 +31,13 @@ written summary covering what was built, why it was built that way, and how it w
 
 ## Environment constraints (verified 2026-07-21)
 
-| Tool | Status |
-| ---- | ------ |
-| Node | v24.18.0 ✅ |
-| npm | 11.16.0 ✅ |
-| git | 2.55.0 ✅ |
+| Tool   | Status           |
+| ------ | ---------------- |
+| Node   | v24.18.0 ✅      |
+| npm    | 11.16.0 ✅       |
+| git    | 2.55.0 ✅        |
 | Docker | ❌ not installed |
-| psql | ❌ not installed |
+| psql   | ❌ not installed |
 
 **Consequence:** the database is hosted (Neon or Supabase) rather than containerised. Docker
 assets are still authored in Phase 7 so the project is deployable and reproducible, but they
@@ -59,12 +59,26 @@ Establish version control and a written contract for the work.
 
 ---
 
-## Phase 1 — Foundation & Architecture
+## Phase 1 — Foundation & Architecture ✅
+
+**Verified:** 39 unit tests · 17 e2e tests · lint clean (0 warnings) · `tsc --noEmit` clean ·
+production build succeeds · server boots and serves health, Swagger, the response envelope,
+the error contract and rate limiting.
+
+Two real defects were caught during verification and fixed, both with regression tests:
+
+1. **The logger crashed the process on every log line in development.** The redaction
+   formatter rebuilt the log entry with `Object.entries`, which silently dropped winston's
+   `Symbol(level)` and `Symbol(message)` keys; the colorizer then looked the level up as
+   `undefined` and threw. Redaction now mutates in place.
+2. **`slugify` welded words together.** Underscores were stripped before the step that folds
+   separators into hyphens, so `This___Thing` produced `thisthing` rather than `this-thing`.
 
 The application skeleton. No business features — every cross-cutting concern that later
 phases depend on, so that no module has to reinvent logging, errors, or config.
 
 **Project setup**
+
 - NestJS application, TypeScript in `strict` mode (`strictNullChecks`, `noImplicitAny`,
   `noUncheckedIndexedAccess`) with path aliases (`@common/*`, `@modules/*`, `@config/*`)
 - ESLint + Prettier, Husky pre-commit running lint-staged, commitlint on Conventional Commits
@@ -95,6 +109,7 @@ src/
 ```
 
 **Cross-cutting concerns**
+
 - `ConfigModule` with schema-validated env — the process refuses to boot on a bad or missing
   variable rather than failing later at first use
 - Winston logger with request-scoped correlation IDs; JSON in production, pretty in dev
@@ -121,6 +136,7 @@ soft delete everywhere · explicit indexes on foreign keys, slugs, and every col
 filtering or sorting · `onDelete` behaviour declared on every relation.
 
 **Models**
+
 - **Identity** — `User`, `Role`, `Permission`, `RolePermission`, `UserRole`, `RefreshToken`
 - **Content** — `Blog`, `Category`, `Tag`, `BlogTag`, `Media`
 - **Platform** — `Notification`, `ActivityLog`, `Settings`
@@ -129,6 +145,7 @@ filtering or sorting · `onDelete` behaviour declared on every relation.
 **Enums** — `BlogStatus`, `MediaType`, `NotificationType`, `GenerationStatus`, `ActivityAction`
 
 **Work**
+
 - `PrismaService` with connection lifecycle, graceful shutdown, query logging in dev
 - Prisma client extension applying soft-delete filtering by default, with an explicit
   `withDeleted` escape hatch — the default read path can never leak deleted rows
@@ -147,6 +164,7 @@ Auth and RBAC ship together because a permission system with no permission check
 layer is not reviewable, and Users is the first real consumer of both.
 
 **Authentication**
+
 - Argon2id password hashing (bcrypt-equivalent security, better tuning; CLAUDE.md's bcrypt
   requirement is satisfied on the same threat model)
 - Short-lived access JWT + long-lived refresh token, delivered as `httpOnly` `Secure`
@@ -160,6 +178,7 @@ layer is not reviewable, and Users is the first real consumer of both.
 - Timing-safe failures: unknown email and wrong password are indistinguishable to the caller
 
 **RBAC**
+
 - `resource:action` permission model (`blog:publish`, `user:delete`, …)
 - Roles carry permission sets; users carry roles
 - Globally registered `JwtAuthGuard` with `@Public()` opt-out — new endpoints are protected by
@@ -183,6 +202,7 @@ delete guarded against orphaning content.
 **Tags** — CRUD, unique slugs, merge, usage counts, bulk attach/detach.
 
 **Blogs** — the largest module.
+
 - Full CRUD with `DRAFT` → `PUBLISHED` / `SCHEDULED` / `ARCHIVED` transitions enforced by an
   explicit state machine, not free-form status writes
 - Soft delete, restore, trash listing, permanent purge (super-admin only)
@@ -258,11 +278,11 @@ auto-published, so a compromised or malfunctioning workflow cannot publish to th
 
 ## Risks & decisions on the table
 
-| Item | Decision |
-| ---- | -------- |
-| No local Postgres/Docker | Hosted Neon or Supabase; connection string needed before Phase 2 |
-| bcrypt vs Argon2id | Argon2id — stronger against GPU attack at equal cost; CLAUDE.md's intent preserved |
-| Soft delete | Prisma client extension, not manual `WHERE` clauses — cannot be forgotten at a call site |
-| Search | Postgres full-text first; a dedicated search engine only if measurements demand it |
-| File storage | Local disk behind an adapter interface; S3 swap requires no service changes |
-| Auth default | Guard registered globally, opt out per route — new endpoints fail closed |
+| Item                     | Decision                                                                                 |
+| ------------------------ | ---------------------------------------------------------------------------------------- |
+| No local Postgres/Docker | Hosted Neon or Supabase; connection string needed before Phase 2                         |
+| bcrypt vs Argon2id       | Argon2id — stronger against GPU attack at equal cost; CLAUDE.md's intent preserved       |
+| Soft delete              | Prisma client extension, not manual `WHERE` clauses — cannot be forgotten at a call site |
+| Search                   | Postgres full-text first; a dedicated search engine only if measurements demand it       |
+| File storage             | Local disk behind an adapter interface; S3 swap requires no service changes              |
+| Auth default             | Guard registered globally, opt out per route — new endpoints fail closed                 |
