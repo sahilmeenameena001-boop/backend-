@@ -12,6 +12,7 @@ import { AllExceptionsFilter } from '@common/filters/all-exceptions.filter';
 import { PrismaExceptionFilter } from '@common/filters/prisma-exception.filter';
 import { LoggingInterceptor } from '@common/interceptors/logging.interceptor';
 import { ResponseInterceptor } from '@common/interceptors/response.interceptor';
+import { validationExceptionFactory } from '@common/pipes/validation-exception.factory';
 import { TimeoutInterceptor } from '@common/interceptors/timeout.interceptor';
 import { AppConfigService } from '@config/app-config.service';
 
@@ -81,6 +82,9 @@ export function configureApp(app: NestExpressApplication): AppConfigService {
       transform: true,
       transformOptions: { enableImplicitConversion: false },
       validationError: { target: false, value: false },
+      // Preserves the real property name for each failure instead of leaving the
+      // filter to parse it out of the message text.
+      exceptionFactory: validationExceptionFactory,
     }),
   );
 

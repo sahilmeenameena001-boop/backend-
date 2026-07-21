@@ -1,6 +1,8 @@
 # Enterprise CMS Backend — Implementation Plan
 
-**Status:** Phases 0–2 complete (migration authored, not yet applied) · Phase 3 pending approval
+**Status:** Phases 0–3 complete · Phase 4 pending approval
+**Outstanding:** the migration has not been applied to a database, so nothing is yet
+verified against live Postgres.
 **Stack:** NestJS · TypeScript · PostgreSQL · Prisma · Redis · BullMQ · Docker
 
 ---
@@ -199,7 +201,37 @@ filtering or sorting · `onDelete` behaviour declared on every relation.
 
 ---
 
-## Phase 3 — Auth, RBAC & Users
+## Phase 3 — Auth, RBAC & Users ✅
+
+**Verified:** 144 unit tests · 47 e2e tests · lint clean · typecheck clean · build clean.
+Runtime behaviour against a live database is still unverified, pending credentials.
+
+### Security decisions
+
+| Decision                                                                   | Reason                                                                                                                                                                                            |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Guard registered globally, `@Public()` opts out                            | A forgotten decorator yields a protected endpoint, not an exposed one. An e2e test asserts an undecorated route returns 401.                                                                      |
+| Separate secrets for access and refresh tokens                             | A shared secret lets an access token be replayed as a refresh token. Rejected at boot.                                                                                                            |
+| Refresh tokens stored as SHA-256 digests                                   | A database leak yields no usable tokens. SHA-256 rather than Argon2 because the input is 256 bits of CSPRNG output, not a guessable password.                                                     |
+| Rotation **with reuse detection**                                          | Rotation alone lets a thief who refreshes first take over silently. Replaying a consumed token revokes the whole family — thief and victim both logged out, and the event is logged for alerting. |
+| `passwordChangedAt` compared against token `iat`                           | Revoking refresh tokens leaves already-issued access tokens valid for up to 15 minutes. This closes that window without a token blocklist.                                                        |
+| Identical response for unknown email and wrong password, plus a decoy hash | Both the body and the response _timing_ must be indistinguishable, or accounts can be enumerated over the network.                                                                                |
+| `forgot-password` always reports success                                   | Otherwise the endpoint is a free membership oracle for any address.                                                                                                                               |
+| Claims rebuilt from the database on refresh                                | A revoked role takes effect within one access-token lifetime rather than persisting for a week.                                                                                                   |
+| Last super-admin cannot be demoted or deleted                              | One API call would otherwise leave the installation unadministrable, fixable only via direct database access.                                                                                     |
+| Admin-created users get a generated password                               | The administrator never learns a password the user keeps using.                                                                                                                                   |
+
+### Defects found during verification
+
+1. **Validation field names were parsed out of English prose.** The exception filter took
+   the first word of a constraint message as the field name, so the custom password rule
+   ("Password must be at least 12 characters…") produced a field of `Password` —
+   capitalised and wrong. Replaced with a `ValidationPipe` exception factory that reads
+   `property` from the structured errors, which also fixed nested paths.
+2. **`refreshToken` was missing `@IsOptional()`.** A browser sending an empty body with
+   its cookie got a 400 from validation instead of reaching the handler.
+
+## Phase 3 — Auth, RBAC & Users (original plan)
 
 Auth and RBAC ship together because a permission system with no permission checks in the guard
 layer is not reviewable, and Users is the first real consumer of both.

@@ -74,17 +74,73 @@ export const envSchema = z
     SEED_ADMIN_EMAIL: z.email().default('admin@example.com'),
     SEED_ADMIN_PASSWORD: z.string().min(12).optional(),
 
-    // ---- Auth (consumed from Phase 3 onward) ----
+    // ---- Auth ----
     JWT_ACCESS_SECRET: z.string().min(32).optional(),
     JWT_ACCESS_EXPIRES_IN: duration.default('15m'),
     JWT_REFRESH_SECRET: z.string().min(32).optional(),
     JWT_REFRESH_EXPIRES_IN: duration.default('7d'),
+    /// Lifetime of the single-use email verification and password reset tokens.
+    AUTH_TOKEN_TTL_MINUTES: z.coerce.number().int().positive().default(60),
+    /// Whether registration requires a verified email before login is permitted.
+    AUTH_REQUIRE_EMAIL_VERIFICATION: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
+
+    // ---- Mail ----
+    MAIL_FROM: z.email().default('no-reply@example.com'),
+    MAIL_HOST: z.string().optional(),
+    MAIL_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+    MAIL_USER: z.string().optional(),
+    MAIL_PASSWORD: z.string().optional(),
+    MAIL_SECURE: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
   })
   .superRefine((env, ctx) => {
+    // Secrets are mandatory everywhere except tests, which supply their own. Making
+    // them optional in the base schema and required here means a developer who forgets
+    // to set them gets a boot failure naming the variable, rather than a runtime
+    // failure on the first login attempt.
+    if (env.NODE_ENV !== 'test') {
+      for (const key of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET'] as const) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'is required (minimum 32 characters)',
+          });
+        }
+      }
+
+      // Reusing one secret for both token types means an access token can be replayed
+      // as a refresh token, defeating rotation entirely.
+      if (
+        env.JWT_ACCESS_SECRET &&
+        env.JWT_REFRESH_SECRET &&
+        env.JWT_ACCESS_SECRET === env.JWT_REFRESH_SECRET
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['JWT_REFRESH_SECRET'],
+          message: 'must differ from JWT_ACCESS_SECRET',
+        });
+      }
+    }
+
     // Defaults that are convenient in development are dangerous in production,
     // so production carries stricter requirements than the base schema.
     if (env.NODE_ENV !== 'production') {
       return;
+    }
+
+    if (!env.MAIL_HOST) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MAIL_HOST'],
+        message: 'is required in production — password reset silently breaks without it',
+      });
     }
 
     if (env.CORS_ORIGINS.includes('*')) {

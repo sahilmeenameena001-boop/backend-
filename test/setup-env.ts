@@ -17,5 +17,9 @@ process.env.SWAGGER_ENABLED = 'false';
 // in the e2e suite, so this only has to satisfy schema validation.
 process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test';
 process.env.DIRECT_URL = 'postgresql://test:test@localhost:5432/test';
+// Distinct values: reusing one secret would let an access token be replayed as a
+// refresh token, and the suite asserts that separation holds.
+process.env.JWT_ACCESS_SECRET = 'test-access-secret-at-least-32-characters-long';
+process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-at-least-32-characters-long';
 // Generous, so a slow CI machine does not trip the limiter mid-suite.
 process.env.THROTTLE_LIMIT = '10000';

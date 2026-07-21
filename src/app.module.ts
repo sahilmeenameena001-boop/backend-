@@ -5,8 +5,11 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { RequestContextMiddleware } from '@common/middleware/request-context.middleware';
 import { AppConfigModule, AppConfigService } from '@config/index';
 import { LoggerModule } from '@infrastructure/logger/logger.module';
+import { MailModule } from '@infrastructure/mail/mail.module';
 import { PrismaModule } from '@infrastructure/prisma/prisma.module';
+import { AuthModule } from '@modules/auth/auth.module';
 import { HealthModule } from '@modules/health/health.module';
+import { UsersModule } from '@modules/users/users.module';
 
 @Module({
   imports: [
@@ -15,6 +18,7 @@ import { HealthModule } from '@modules/health/health.module';
     AppConfigModule,
     LoggerModule,
     PrismaModule,
+    MailModule,
 
     ThrottlerModule.forRootAsync({
       inject: [AppConfigService],
@@ -28,6 +32,8 @@ import { HealthModule } from '@modules/health/health.module';
       }),
     }),
 
+    AuthModule,
+    UsersModule,
     HealthModule,
   ],
   providers: [

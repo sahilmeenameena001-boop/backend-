@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { parseDurationToSeconds } from '@common/utils/duration.util';
+
 import { type Env } from './env.schema';
 
 /**
@@ -159,17 +161,46 @@ export class AppConfigService {
 
   // ---- Auth ----
 
-  get jwtAccess(): { secret: string; expiresIn: string } {
+  /** `expiresIn` is in seconds, already parsed from the configured duration string. */
+  get jwtAccess(): { secret: string; expiresIn: number } {
     return {
       secret: this.requireSecret('JWT_ACCESS_SECRET'),
-      expiresIn: this.get('JWT_ACCESS_EXPIRES_IN'),
+      expiresIn: parseDurationToSeconds(this.get('JWT_ACCESS_EXPIRES_IN')),
     };
   }
 
-  get jwtRefresh(): { secret: string; expiresIn: string } {
+  get jwtRefresh(): { secret: string; expiresIn: number } {
     return {
       secret: this.requireSecret('JWT_REFRESH_SECRET'),
-      expiresIn: this.get('JWT_REFRESH_EXPIRES_IN'),
+      expiresIn: parseDurationToSeconds(this.get('JWT_REFRESH_EXPIRES_IN')),
+    };
+  }
+
+  get authTokenTtlMinutes(): number {
+    return this.get('AUTH_TOKEN_TTL_MINUTES');
+  }
+
+  get requireEmailVerification(): boolean {
+    return this.get('AUTH_REQUIRE_EMAIL_VERIFICATION');
+  }
+
+  // ---- Mail ----
+
+  get mail(): {
+    from: string;
+    host: string | undefined;
+    port: number;
+    user: string | undefined;
+    password: string | undefined;
+    secure: boolean;
+  } {
+    return {
+      from: this.get('MAIL_FROM'),
+      host: this.get('MAIL_HOST'),
+      port: this.get('MAIL_PORT'),
+      user: this.get('MAIL_USER'),
+      password: this.get('MAIL_PASSWORD'),
+      secure: this.get('MAIL_SECURE'),
     };
   }
 
