@@ -31,16 +31,16 @@ The build runs in seven reviewable phases. See
 **[docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)** for the full plan, architecture
 decisions, and current progress.
 
-| Phase | Scope                                                        | Status                         |
-| ----- | ------------------------------------------------------------ | ------------------------------ |
-| 0     | Repository & plan                                            | ✅ Complete                    |
-| 1     | Foundation & architecture                                    | ✅ Complete                    |
-| 2     | Data layer (Prisma schema, migrations, seed)                 | ⏳ Next — needs `DATABASE_URL` |
-| 3     | Auth, RBAC & users                                           | Pending                        |
-| 4     | Content core (categories, tags, blogs, media)                | Pending                        |
-| 5     | Platform services (dashboard, settings, notifications, logs) | Pending                        |
-| 6     | n8n integration                                              | Pending                        |
-| 7     | Hardening & delivery                                         | Pending                        |
+| Phase | Scope                                                        | Status                                  |
+| ----- | ------------------------------------------------------------ | --------------------------------------- |
+| 0     | Repository & plan                                            | ✅ Complete                             |
+| 1     | Foundation & architecture                                    | ✅ Complete                             |
+| 2     | Data layer (Prisma schema, migrations, seed)                 | ✅ Authored — migration not yet applied |
+| 3     | Auth, RBAC & users                                           | ⏳ Next                                 |
+| 4     | Content core (categories, tags, blogs, media)                | Pending                                 |
+| 5     | Platform services (dashboard, settings, notifications, logs) | Pending                                 |
+| 6     | n8n integration                                              | Pending                                 |
+| 7     | Hardening & delivery                                         | Pending                                 |
 
 ## Getting started
 
@@ -71,6 +71,24 @@ npm run start:dev
 | `npm test`          | Unit tests                      |
 | `npm run test:e2e`  | End-to-end tests                |
 | `npm run verify`    | Typecheck + lint + unit tests   |
+
+### Database
+
+| Command                     | Does                                                           |
+| --------------------------- | -------------------------------------------------------------- |
+| `npm run db:migrate`        | Create and apply a migration (development)                     |
+| `npm run db:migrate:deploy` | Apply pending migrations (production/CI)                       |
+| `npm run db:seed`           | Seed permissions, roles, super admin and settings — idempotent |
+| `npm run db:studio`         | Browse data in Prisma Studio                                   |
+| `npm run db:generate`       | Regenerate the client (runs automatically after install)       |
+
+Two connection strings are used deliberately: `DATABASE_URL` (pooled) for the running
+application and `DIRECT_URL` (direct/session) for migrations, which need advisory locks
+that a transaction-mode pooler drops. See `.env.example`.
+
+Soft deletes are enforced by a Prisma client extension, so `prisma.db.blog.delete()` sets
+`deletedAt` and every read excludes deleted rows unless the caller passes an explicit
+`deletedAt` filter.
 
 ### Response format
 

@@ -14,6 +14,7 @@ import { configureApp } from '@/bootstrap/configure-app';
 import { Public } from '@common/decorators/public.decorator';
 import { ResourceNotFoundException } from '@common/exceptions/app.exception';
 import { paginate } from '@common/utils/pagination.util';
+import { PrismaService } from '@infrastructure/prisma/prisma.service';
 
 class ProbeQueryDto {
   @IsString()
@@ -70,10 +71,23 @@ describe('Application (e2e)', () => {
   const api = () => request(app.getHttpServer() as Server);
 
   beforeAll(async () => {
+    // PrismaService is replaced rather than pointed at a database: this suite covers
+    // HTTP-layer behaviour, and requiring a live Postgres to assert that a 404 is
+    // enveloped correctly would make the suite fragile for no gain. Query behaviour
+    // is covered by the data-layer tests instead.
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
       controllers: [ProbeController],
-    }).compile();
+    })
+      .overrideProvider(PrismaService)
+      .useValue({
+        onModuleInit: () => Promise.resolve(),
+        onModuleDestroy: () => Promise.resolve(),
+        isHealthy: () => Promise.resolve(true),
+        $connect: () => Promise.resolve(),
+        $disconnect: () => Promise.resolve(),
+      })
+      .compile();
 
     app = moduleRef.createNestApplication<NestExpressApplication>();
     configureApp(app as NestExpressApplication);
@@ -188,6 +202,23 @@ describe('Application (e2e)', () => {
 
     it('serves version-neutral health outside the version prefix', async () => {
       await api().get('/api/health/ready').expect(200);
+    });
+  });
+
+  describe('readiness', () => {
+    it('reports database status, so a DB outage drains the instance', async () => {
+      const res = await api().get('/api/health/ready').expect(200);
+
+      expect(res.body.status).toBe('ok');
+      expect(res.body.details.database.status).toBe('up');
+    });
+
+    it('does not check the database on liveness', async () => {
+      // A failing liveness probe restarts the container, which cannot fix a database
+      // that is down and would turn an outage into a restart loop across all replicas.
+      const res = await api().get('/api/health').expect(200);
+
+      expect(res.body.details.database).toBeUndefined();
     });
   });
 

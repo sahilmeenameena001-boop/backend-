@@ -1,6 +1,6 @@
 # Enterprise CMS Backend — Implementation Plan
 
-**Status:** Phases 0–1 complete · Phase 2 pending approval and a `DATABASE_URL`
+**Status:** Phases 0–2 complete (migration authored, not yet applied) · Phase 3 pending approval
 **Stack:** NestJS · TypeScript · PostgreSQL · Prisma · Redis · BullMQ · Docker
 
 ---
@@ -126,7 +126,48 @@ src/
 
 ---
 
-## Phase 2 — Data Layer
+## Phase 2 — Data Layer ✅ (migration authored, not yet applied)
+
+**Verified:** 83 unit tests · 19 e2e tests · lint clean · typecheck clean · build clean ·
+`prisma validate` passes · client generates · migration DDL generated offline
+(15 tables, 56 indexes, 8 enums, 17 foreign keys).
+
+**Not yet done:** the migration has not been applied to a database, because no reachable
+connection string exists yet. `npm run db:migrate:deploy && npm run db:seed` completes the
+phase once credentials are in place.
+
+### Prisma 7 notes
+
+The installed CLI is Prisma **7.9**, which differs from Prisma 5/6 in ways that shaped this
+phase:
+
+- `url` is no longer allowed in the schema's `datasource` block. The CLI reads its URL from
+  `prisma.config.ts`; the runtime client requires an explicit **driver adapter**
+  (`@prisma/adapter-pg`). This turned out to be an advantage — it makes the pooled/direct
+  split explicit rather than a footgun.
+- `directUrl` no longer exists as a datasource property. The equivalent is achieved by
+  pointing `prisma.config.ts` at `DIRECT_URL` while the application uses `DATABASE_URL`.
+- `prisma init` installs vendor agent-skill files into `.claude/`, `.agents/` and
+  `.windsurf/`. These were removed — they are third-party instruction files that nobody
+  asked for, and they do not belong in this repository.
+- `PrismaClient` is exported as both a class and a type alias with _different_ generic
+  parameters (options object vs log-level union). They are not interchangeable.
+
+### Delete semantics
+
+| Relation                                                              | Behaviour  | Reason                                                         |
+| --------------------------------------------------------------------- | ---------- | -------------------------------------------------------------- |
+| Blog → author                                                         | `Restrict` | Hard-deleting a user would destroy post attribution            |
+| Media → uploader                                                      | `Restrict` | Same                                                           |
+| Category → parent                                                     | `Restrict` | Must not silently orphan child categories                      |
+| Blog → category, featured image                                       | `SetNull`  | Content survives taxonomy changes                              |
+| UserRole, RolePermission, BlogTag, RefreshToken, Notification → owner | `Cascade`  | Join rows and per-user data have no meaning without the parent |
+| ActivityLog → user                                                    | `SetNull`  | The audit entry must outlive the account it describes          |
+
+`ActivityLog` deliberately has no `deletedAt`: an audit log erasable through the API it
+audits is not an audit log.
+
+## Phase 2 — Data Layer (original plan)
 
 The schema is the highest-leverage artefact in the project and the most expensive to change
 later, so it lands as one deliberate unit before any feature code depends on it.

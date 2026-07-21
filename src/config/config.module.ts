@@ -19,6 +19,10 @@ import { validateEnv } from './env.schema';
       validate: validateEnv,
       // `.env.local` holds developer-specific overrides and is never committed.
       envFilePath: ['.env.local', '.env'],
+      // Tests supply their own environment (see test/setup-env.ts). Reading `.env`
+      // during a test run makes the suite depend on whatever the developer happens
+      // to have configured locally — it would pass on one machine and fail on another.
+      ignoreEnvFile: process.env['NODE_ENV'] === 'test',
     }),
   ],
   providers: [AppConfigService],

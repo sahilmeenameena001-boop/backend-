@@ -5,6 +5,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { RequestContextMiddleware } from '@common/middleware/request-context.middleware';
 import { AppConfigModule, AppConfigService } from '@config/index';
 import { LoggerModule } from '@infrastructure/logger/logger.module';
+import { PrismaModule } from '@infrastructure/prisma/prisma.module';
 import { HealthModule } from '@modules/health/health.module';
 
 @Module({
@@ -13,6 +14,7 @@ import { HealthModule } from '@modules/health/health.module';
     // a bad environment should fail the boot before anything else is constructed.
     AppConfigModule,
     LoggerModule,
+    PrismaModule,
 
     ThrottlerModule.forRootAsync({
       inject: [AppConfigService],

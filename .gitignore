@@ -54,3 +54,5 @@ uploads/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+/src/infrastructure/prisma/generated

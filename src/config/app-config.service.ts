@@ -115,15 +115,46 @@ export class AppConfigService {
 
   // ---- Database ----
 
-  /** Optional until Phase 2 wires Prisma; throws rather than returning a broken URL. */
+  /** Throws rather than returning a broken URL, so misconfiguration fails at boot. */
   get databaseUrl(): string {
     const url = this.get('DATABASE_URL');
 
     if (!url) {
-      throw new Error('DATABASE_URL is not configured');
+      throw new Error(
+        'DATABASE_URL is not configured. Copy a Postgres connection string into .env — ' +
+          'see .env.example.',
+      );
     }
 
     return url;
+  }
+
+  get isDatabaseConfigured(): boolean {
+    return Boolean(this.get('DATABASE_URL'));
+  }
+
+  get database(): {
+    url: string;
+    poolMax: number;
+    connectTimeoutMs: number;
+    statementTimeoutMs: number;
+    logQueries: boolean;
+  } {
+    return {
+      url: this.databaseUrl,
+      poolMax: this.get('DATABASE_POOL_MAX'),
+      connectTimeoutMs: this.get('DATABASE_CONNECT_TIMEOUT_MS'),
+      statementTimeoutMs: this.get('DATABASE_STATEMENT_TIMEOUT_MS'),
+      // Query logging is opt-in even in development: it is extremely noisy and
+      // can echo parameter values into the log.
+      logQueries: this.get('DATABASE_LOG_QUERIES'),
+    };
+  }
+
+  // ---- Seeding ----
+
+  get seedAdmin(): { email: string; password: string | undefined } {
+    return { email: this.get('SEED_ADMIN_EMAIL'), password: this.get('SEED_ADMIN_PASSWORD') };
   }
 
   // ---- Auth ----

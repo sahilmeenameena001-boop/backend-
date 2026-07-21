@@ -1,0 +1,565 @@
+// ---------------------------------------------------------------------------
+// Enterprise CMS — data model
+//
+// Conventions applied to every model:
+//   * UUID primary keys, so identifiers carry no information and do not leak row
+//     counts the way sequential integers do.
+//   * createdAt / updatedAt on everything, for auditability.
+//   * deletedAt for soft deletes. Filtering is enforced by a Prisma client
+//     extension (see prisma.service.ts), not by hand-written WHERE clauses that a
+//     call site can forget.
+//   * Explicit @@index on every foreign key and on every column used for filtering
+//     or sorting. Postgres does not index foreign keys automatically, and the
+//     missing index only shows up as a slow join once there is real data.
+//   * Explicit onDelete on every relation, so deletion behaviour is a decision
+//     recorded in the schema rather than an accident of the default.
+// ---------------------------------------------------------------------------
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/infrastructure/prisma/generated"
+}
+
+// Prisma 7 removed `url` from the datasource block. The CLI reads its connection
+// URL from prisma.config.ts (the direct/session connection, for migrations), while
+// the runtime client connects through an explicit pg driver adapter constructed in
+// PrismaService (the pooled connection, for application traffic).
+datasource db {
+  provider = "postgresql"
+}
+
+// ===========================================================================
+// Enums
+// ===========================================================================
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum BlogStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHED
+  ARCHIVED
+}
+
+/// Distinguishes human-written posts from those produced by an n8n workflow, so AI
+/// output can be audited, filtered, and held to a review step.
+enum BlogSource {
+  MANUAL
+  AI_GENERATED
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+  AUDIO
+  DOCUMENT
+  OTHER
+}
+
+enum NotificationType {
+  INFO
+  SUCCESS
+  WARNING
+  ERROR
+  BLOG_PUBLISHED
+  BLOG_SCHEDULED
+  BLOG_GENERATED
+  USER_MENTIONED
+  SYSTEM
+}
+
+enum ActivityAction {
+  CREATE
+  UPDATE
+  DELETE
+  RESTORE
+  PUBLISH
+  UNPUBLISH
+  ARCHIVE
+  SCHEDULE
+  LOGIN
+  LOGOUT
+  LOGIN_FAILED
+  PASSWORD_CHANGED
+  PASSWORD_RESET
+  EMAIL_VERIFIED
+  ROLE_ASSIGNED
+  ROLE_REVOKED
+  UPLOAD
+  SETTINGS_UPDATED
+}
+
+enum GenerationStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  RETRYING
+  CANCELLED
+}
+
+enum SettingType {
+  STRING
+  NUMBER
+  BOOLEAN
+  JSON
+  URL
+  EMAIL
+}
+
+// ===========================================================================
+// Identity and access
+// ===========================================================================
+
+model User {
+  id String @id @default(uuid()) @db.Uuid
+
+  email     String  @unique @db.VarChar(255)
+  /// Argon2id digest. Never a plaintext or reversible value.
+  password  String  @db.VarChar(255)
+  firstName String  @db.VarChar(100)
+  lastName  String  @db.VarChar(100)
+  avatarUrl String? @db.VarChar(500)
+  bio       String? @db.VarChar(1000)
+
+  status          UserStatus @default(ACTIVE)
+  emailVerifiedAt DateTime?
+  lastLoginAt     DateTime?
+
+  /// Single-use, hashed tokens for the verification and reset flows. Storing the hash
+  /// means a database leak does not hand an attacker a working token.
+  emailVerificationToken   String?   @unique @db.VarChar(255)
+  emailVerificationExpires DateTime?
+  passwordResetToken       String?   @unique @db.VarChar(255)
+  passwordResetExpires     DateTime?
+  /// Set on password change; access tokens issued before this instant are rejected,
+  /// which ends every existing session without needing a token blocklist.
+  passwordChangedAt        DateTime?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  roles           UserRole[]
+  refreshTokens   RefreshToken[]
+  blogs           Blog[]         @relation("BlogAuthor")
+  media           Media[]
+  notifications   Notification[]
+  activityLogs    ActivityLog[]
+  settingsUpdated Settings[]     @relation("SettingsUpdatedBy")
+  rolesAssigned   UserRole[]     @relation("RoleAssignedBy")
+
+  @@index([deletedAt])
+  @@index([status])
+  @@index([createdAt])
+  @@map("users")
+}
+
+model Role {
+  id String @id @default(uuid()) @db.Uuid
+
+  /// Stable machine name (SUPER_ADMIN, EDITOR). Code refers to this, never displayName.
+  name        String  @unique @db.VarChar(50)
+  displayName String  @db.VarChar(100)
+  description String? @db.VarChar(500)
+  /// System roles are seeded and may not be deleted or renamed through the API —
+  /// deleting SUPER_ADMIN would leave the installation permanently unadministrable.
+  isSystem    Boolean @default(false)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@index([deletedAt])
+  @@map("roles")
+}
+
+model Permission {
+  id String @id @default(uuid()) @db.Uuid
+
+  /// Canonical `resource:action` form, e.g. `blog:publish`. Guards look this up by name.
+  name        String  @unique @db.VarChar(100)
+  resource    String  @db.VarChar(50)
+  action      String  @db.VarChar(50)
+  description String? @db.VarChar(500)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  roles RolePermission[]
+
+  @@unique([resource, action])
+  @@index([resource])
+  @@map("permissions")
+}
+
+/// Explicit join model rather than an implicit m-n relation, so a grant can record who
+/// assigned the role and when — required for the audit trail.
+model UserRole {
+  userId String @db.Uuid
+  roleId String @db.Uuid
+
+  assignedAt   DateTime @default(now())
+  assignedById String?  @db.Uuid
+
+  user       User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role  @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  assignedBy User? @relation("RoleAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@index([assignedById])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String @db.Uuid
+  permissionId String @db.Uuid
+
+  createdAt DateTime @default(now())
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+/// Refresh tokens are stored hashed and are single use.
+///
+/// `family` implements rotation with reuse detection: each refresh issues a new token
+/// in the same family and consumes the old one. If an already-consumed token is
+/// presented, it was replayed — the whole family is revoked, which logs out both the
+/// thief and the victim rather than letting a stolen token remain valid.
+model RefreshToken {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId    String @db.Uuid
+  tokenHash String @unique @db.VarChar(255)
+  family    String @db.Uuid
+
+  expiresAt DateTime
+  revokedAt DateTime?
+  /// Set when this token is rotated, giving a forward chain for forensics.
+  replacedByTokenId String? @db.Uuid
+
+  userAgent String? @db.VarChar(500)
+  ipAddress String? @db.VarChar(45)
+
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([family])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+// ===========================================================================
+// Taxonomy
+// ===========================================================================
+
+model Category {
+  id String @id @default(uuid()) @db.Uuid
+
+  name        String  @db.VarChar(100)
+  slug        String  @unique @db.VarChar(120)
+  description String? @db.VarChar(1000)
+  /// Self-relation supporting a category tree. Depth is capped in the service layer;
+  /// the database guarantees referential integrity, not acyclicity.
+  parentId    String? @db.Uuid
+  /// Manual ordering within a parent, for navigation menus.
+  position    Int     @default(0)
+  isActive    Boolean @default(true)
+
+  seoTitle       String? @db.VarChar(255)
+  seoDescription String? @db.VarChar(500)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  // Restrict: removing a parent must not silently orphan or delete its children.
+  parent   Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children Category[] @relation("CategoryTree")
+  blogs    Blog[]
+
+  @@index([parentId])
+  @@index([deletedAt])
+  @@index([isActive])
+  @@map("categories")
+}
+
+model Tag {
+  id String @id @default(uuid()) @db.Uuid
+
+  name        String  @unique @db.VarChar(50)
+  slug        String  @unique @db.VarChar(60)
+  description String? @db.VarChar(500)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  blogs BlogTag[]
+
+  @@index([deletedAt])
+  @@map("tags")
+}
+
+// ===========================================================================
+// Content
+// ===========================================================================
+
+model Blog {
+  id String @id @default(uuid()) @db.Uuid
+
+  title   String  @db.VarChar(255)
+  slug    String  @unique @db.VarChar(280)
+  excerpt String? @db.VarChar(500)
+  /// Authored source (markdown or rich-text JSON).
+  content String  @db.Text
+  /// Sanitised HTML rendered on write, so the public site never sanitises at read time.
+  contentHtml String? @db.Text
+
+  status BlogStatus @default(DRAFT)
+  source BlogSource @default(MANUAL)
+
+  authorId        String  @db.Uuid
+  categoryId      String? @db.Uuid
+  featuredImageId String? @db.Uuid
+
+  /// Set once, when the post first goes live; distinct from createdAt and never
+  /// rewritten by later edits, so public ordering stays stable.
+  publishedAt  DateTime?
+  scheduledFor DateTime?
+  archivedAt   DateTime?
+
+  readingTimeMinutes Int @default(0)
+  wordCount          Int @default(0)
+  viewCount          Int @default(0)
+
+  seoTitle       String? @db.VarChar(255)
+  seoDescription String? @db.VarChar(500)
+  seoKeywords    String? @db.VarChar(500)
+  canonicalUrl   String? @db.VarChar(500)
+  ogImageUrl     String? @db.VarChar(500)
+
+  isFeatured    Boolean @default(false)
+  allowComments Boolean @default(true)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  // Restrict on author: a user with posts cannot be hard-deleted, which would destroy
+  // attribution. Deactivate the user instead.
+  author        User      @relation("BlogAuthor", fields: [authorId], references: [id], onDelete: Restrict)
+  category      Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  featuredImage Media?    @relation("BlogFeaturedImage", fields: [featuredImageId], references: [id], onDelete: SetNull)
+
+  tags           BlogTag[]
+  generationLogs GenerationLog[]
+
+  @@index([authorId])
+  @@index([categoryId])
+  @@index([featuredImageId])
+  @@index([deletedAt])
+  // Composite: the public site's hot query is "published, newest first".
+  @@index([status, publishedAt])
+  // Drives the scheduled-publishing worker's due-post lookup.
+  @@index([status, scheduledFor])
+  @@index([isFeatured])
+  @@index([createdAt])
+  @@map("blogs")
+}
+
+model BlogTag {
+  blogId String @db.Uuid
+  tagId  String @db.Uuid
+
+  createdAt DateTime @default(now())
+
+  blog Blog @relation(fields: [blogId], references: [id], onDelete: Cascade)
+  tag  Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([blogId, tagId])
+  @@index([tagId])
+  @@map("blog_tags")
+}
+
+model Media {
+  id String @id @default(uuid()) @db.Uuid
+
+  filename     String    @db.VarChar(255)
+  originalName String    @db.VarChar(255)
+  mimeType     String    @db.VarChar(100)
+  type         MediaType @default(IMAGE)
+  size         Int
+  /// Provider-agnostic object key. The public URL is derived by the storage adapter, so
+  /// migrating from local disk to S3 does not require rewriting stored rows.
+  storageKey   String    @unique @db.VarChar(500)
+  url          String    @db.VarChar(500)
+  thumbnailUrl String?   @db.VarChar(500)
+
+  width  Int?
+  height Int?
+
+  altText String? @db.VarChar(255)
+  caption String? @db.VarChar(500)
+
+  uploadedById String @db.Uuid
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  uploadedBy       User   @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+  featuredForBlogs Blog[] @relation("BlogFeaturedImage")
+
+  @@index([uploadedById])
+  @@index([type])
+  @@index([deletedAt])
+  @@index([createdAt])
+  @@map("media")
+}
+
+// ===========================================================================
+// Platform services
+// ===========================================================================
+
+model Notification {
+  id String @id @default(uuid()) @db.Uuid
+
+  userId    String           @db.Uuid
+  type      NotificationType @default(INFO)
+  title     String           @db.VarChar(255)
+  message   String           @db.VarChar(1000)
+  /// Free-form payload (resource ids, counts) for the dashboard to render a deep link.
+  data      Json?
+  actionUrl String?          @db.VarChar(500)
+
+  readAt DateTime?
+
+  createdAt DateTime  @default(now())
+  deletedAt DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Composite: the bell icon's query is "my unread notifications, newest first".
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+  @@index([deletedAt])
+  @@map("notifications")
+}
+
+/// Append-only audit trail. Deliberately has no deletedAt: an audit log that can be
+/// erased through the same API it audits is not an audit log.
+model ActivityLog {
+  id String @id @default(uuid()) @db.Uuid
+
+  /// Null for anonymous or system-originated actions (failed logins, scheduled jobs).
+  userId      String?        @db.Uuid
+  action      ActivityAction
+  resource    String         @db.VarChar(50)
+  resourceId  String?        @db.Uuid
+  description String?        @db.VarChar(500)
+  /// Before/after diff for updates.
+  metadata    Json?
+
+  ipAddress String? @db.VarChar(45)
+  userAgent String? @db.VarChar(500)
+  /// Correlates an audited action with the request that caused it.
+  requestId String? @db.VarChar(128)
+
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([resource, resourceId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("activity_logs")
+}
+
+model Settings {
+  id String @id @default(uuid()) @db.Uuid
+
+  key   String      @unique @db.VarChar(100)
+  value Json
+  type  SettingType @default(STRING)
+  /// Grouping for the settings UI (general, seo, social, mail).
+  group String      @default("general") @db.VarChar(50)
+
+  label       String  @db.VarChar(150)
+  description String? @db.VarChar(500)
+  /// Public settings are served to the website without authentication; anything secret
+  /// (SMTP credentials, API keys) must stay false.
+  isPublic    Boolean @default(false)
+
+  updatedById String? @db.Uuid
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  updatedBy User? @relation("SettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([group])
+  @@index([isPublic])
+  @@index([updatedById])
+  @@map("settings")
+}
+
+// ===========================================================================
+// n8n integration
+// ===========================================================================
+
+/// One row per AI generation run. Defined here rather than in Phase 6 so the
+/// integration ships without a second migration.
+model GenerationLog {
+  id String @id @default(uuid()) @db.Uuid
+
+  /// n8n's own execution identifier, for cross-referencing in the n8n UI.
+  externalId String? @db.VarChar(255)
+  workflowId String  @db.VarChar(255)
+  /// Supplied by the caller and unique, so a retried webhook delivery cannot create a
+  /// second blog post from the same generation.
+  idempotencyKey String @unique @db.VarChar(255)
+
+  status GenerationStatus @default(PENDING)
+  /// The topic or prompt the workflow was asked to write about.
+  topic  String?          @db.VarChar(500)
+
+  requestPayload  Json?
+  responsePayload Json?
+
+  /// Populated once a run produces a post. Nullable because a run can fail.
+  blogId String? @db.Uuid
+
+  attempts  Int     @default(0)
+  lastError String? @db.Text
+
+  startedAt   DateTime?
+  completedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  blog Blog? @relation(fields: [blogId], references: [id], onDelete: SetNull)
+
+  @@index([blogId])
+  @@index([status])
+  @@index([workflowId])
+  @@index([createdAt])
+  @@map("generation_logs")
+}

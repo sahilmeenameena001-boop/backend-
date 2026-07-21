@@ -9,6 +9,7 @@ import {
 
 import { Public } from '@common/decorators/public.decorator';
 import { RawResponse } from '@common/decorators/raw-response.decorator';
+import { PrismaHealthIndicator } from '@infrastructure/prisma/prisma.health';
 
 /**
  * Probe endpoints for orchestrators and uptime monitoring.
@@ -25,6 +26,7 @@ export class HealthController {
   constructor(
     private readonly health: HealthCheckService,
     private readonly memory: MemoryHealthIndicator,
+    private readonly database: PrismaHealthIndicator,
   ) {}
 
   @Get()
@@ -57,6 +59,9 @@ export class HealthController {
       'restarting it.',
   })
   readiness(): Promise<HealthCheckResult> {
-    return this.health.check([() => this.memory.checkHeap('memory_heap', 512 * 1024 * 1024)]);
+    return this.health.check([
+      () => this.memory.checkHeap('memory_heap', 512 * 1024 * 1024),
+      () => this.database.check('database'),
+    ]);
   }
 }

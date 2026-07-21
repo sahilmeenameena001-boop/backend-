@@ -9,6 +9,7 @@ import { WINSTON_MODULE_NEST_PROVIDER, WINSTON_MODULE_PROVIDER } from 'nest-wins
 import { type Logger as WinstonLogger } from 'winston';
 
 import { AllExceptionsFilter } from '@common/filters/all-exceptions.filter';
+import { PrismaExceptionFilter } from '@common/filters/prisma-exception.filter';
 import { LoggingInterceptor } from '@common/interceptors/logging.interceptor';
 import { ResponseInterceptor } from '@common/interceptors/response.interceptor';
 import { TimeoutInterceptor } from '@common/interceptors/timeout.interceptor';
@@ -88,7 +89,11 @@ export function configureApp(app: NestExpressApplication): AppConfigService {
     new TimeoutInterceptor(config.requestTimeoutMs),
     new ResponseInterceptor(app.get(Reflector)),
   );
-  app.useGlobalFilters(new AllExceptionsFilter(winstonLogger, config.isProduction));
+  // The Prisma filter inspects database errors first and delegates anything else to
+  // the catch-all, so both are registered as a single chain rather than relying on
+  // Nest's filter ordering.
+  const catchAll = new AllExceptionsFilter(winstonLogger, config.isProduction);
+  app.useGlobalFilters(new PrismaExceptionFilter(catchAll));
 
   // Lets in-flight requests finish and connections close cleanly on SIGTERM instead
   // of being severed mid-response during a rolling deploy.

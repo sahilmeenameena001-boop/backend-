@@ -13,5 +13,9 @@ process.env.LOG_LEVEL = 'error';
 process.env.CORS_ORIGINS = 'http://localhost:3000';
 process.env.COOKIE_SECRET = 'test-cookie-secret-value-at-least-32-chars';
 process.env.SWAGGER_ENABLED = 'false';
+// Structurally valid but never connected to: PrismaService is replaced with a stub
+// in the e2e suite, so this only has to satisfy schema validation.
+process.env.DATABASE_URL = 'postgresql://test:test@localhost:5432/test';
+process.env.DIRECT_URL = 'postgresql://test:test@localhost:5432/test';
 // Generous, so a slow CI machine does not trip the limiter mid-suite.
 process.env.THROTTLE_LIMIT = '10000';

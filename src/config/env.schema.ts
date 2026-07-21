@@ -55,8 +55,24 @@ export const envSchema = z
       .transform((value) => value === 'true'),
     SWAGGER_PATH: z.string().min(1).default('api/docs'),
 
-    // ---- Database (consumed from Phase 2 onward) ----
+    // ---- Database ----
+    /// Pooled connection used by the running application.
     DATABASE_URL: z.url().optional(),
+    /// Direct (session) connection used by `prisma migrate`, which needs advisory
+    /// locks that a transaction-mode pooler drops. Optional: with no pooler in play,
+    /// the CLI falls back to DATABASE_URL.
+    DIRECT_URL: z.url().optional(),
+    DATABASE_POOL_MAX: z.coerce.number().int().positive().max(100).default(10),
+    DATABASE_CONNECT_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+    DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
+    DATABASE_LOG_QUERIES: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
+
+    // ---- Seeding ----
+    SEED_ADMIN_EMAIL: z.email().default('admin@example.com'),
+    SEED_ADMIN_PASSWORD: z.string().min(12).optional(),
 
     // ---- Auth (consumed from Phase 3 onward) ----
     JWT_ACCESS_SECRET: z.string().min(32).optional(),
