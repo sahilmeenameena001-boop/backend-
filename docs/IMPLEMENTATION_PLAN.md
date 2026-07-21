@@ -1,0 +1,268 @@
+# Enterprise CMS Backend — Implementation Plan
+
+**Status:** Phase 0 complete · Phase 1 pending approval
+**Stack:** NestJS · TypeScript · PostgreSQL · Prisma · Redis · BullMQ · Docker
+
+---
+
+## How this plan maps to CLAUDE.md
+
+CLAUDE.md defines 21 milestones. Shipping and reviewing 21 separate increments creates more
+round-trips than it creates safety, so related milestones are grouped into **7 phases**. Each
+phase is independently reviewable, leaves the build green, and ends with a commit pushed to
+`origin/main`.
+
+| Phase | CLAUDE.md milestones |
+| ----- | -------------------- |
+| 0 — Repository & Plan | — |
+| 1 — Foundation & Architecture | 1, 2, 3 |
+| 2 — Data Layer | 4, 5 |
+| 3 — Auth, RBAC & Users | 6, 7, 8 |
+| 4 — Content Core | 9, 10, 11, 12 |
+| 5 — Platform Services | 13, 14, 15, 16 |
+| 6 — n8n Integration | 17 |
+| 7 — Hardening & Delivery | 18, 19, 20, 21 |
+
+**Definition of done for every phase:** typecheck passes · lint passes · tests pass ·
+Swagger reflects the new surface · migrations apply cleanly · changes committed and pushed ·
+written summary covering what was built, why it was built that way, and how it was tested.
+
+---
+
+## Environment constraints (verified 2026-07-21)
+
+| Tool | Status |
+| ---- | ------ |
+| Node | v24.18.0 ✅ |
+| npm | 11.16.0 ✅ |
+| git | 2.55.0 ✅ |
+| Docker | ❌ not installed |
+| psql | ❌ not installed |
+
+**Consequence:** the database is hosted (Neon or Supabase) rather than containerised. Docker
+assets are still authored in Phase 7 so the project is deployable and reproducible, but they
+are not the local development path. A connection string is required before Phase 2 can run
+migrations.
+
+---
+
+## Phase 0 — Repository & Plan ✅
+
+Establish version control and a written contract for the work.
+
+- `git init`, `main` branch, remote wired to the GitHub repo
+- `.gitignore` covering Node, Prisma, env files, build output, editor and OS noise
+- `.gitattributes` normalising line endings (Windows authoring, Linux CI/runtime)
+- `README.md` — project intent and quickstart
+- `docs/IMPLEMENTATION_PLAN.md` — this document
+- Initial commit pushed to `origin/main`
+
+---
+
+## Phase 1 — Foundation & Architecture
+
+The application skeleton. No business features — every cross-cutting concern that later
+phases depend on, so that no module has to reinvent logging, errors, or config.
+
+**Project setup**
+- NestJS application, TypeScript in `strict` mode (`strictNullChecks`, `noImplicitAny`,
+  `noUncheckedIndexedAccess`) with path aliases (`@common/*`, `@modules/*`, `@config/*`)
+- ESLint + Prettier, Husky pre-commit running lint-staged, commitlint on Conventional Commits
+- Jest configured for both unit and e2e suites
+
+**Folder structure** (feature-first, clean-architecture boundaries)
+
+```
+src/
+  main.ts                  bootstrap, security middleware, Swagger
+  app.module.ts
+  config/                  typed configuration + schema validation
+  common/
+    decorators/            @Public, @CurrentUser, @RequirePermissions, @ApiStandardResponse
+    dto/                   PaginationQueryDto, IdParamDto
+    filters/               AllExceptionsFilter, PrismaExceptionFilter
+    guards/                JwtAuthGuard, RolesGuard, PermissionsGuard
+    interceptors/          ResponseInterceptor, LoggingInterceptor, TimeoutInterceptor
+    pipes/                 global ValidationPipe, ParseUuidPipe
+    utils/                 slugify, reading-time, pagination helpers
+  infrastructure/
+    prisma/                PrismaService + soft-delete extension
+    cache/                 Redis module
+    queue/                 BullMQ module
+    mail/                  mail service + templates
+    storage/               StorageAdapter (local now, S3 later)
+  modules/                 one folder per feature (controller / service / repository / dto / entities)
+```
+
+**Cross-cutting concerns**
+- `ConfigModule` with schema-validated env — the process refuses to boot on a bad or missing
+  variable rather than failing later at first use
+- Winston logger with request-scoped correlation IDs; JSON in production, pretty in dev
+- Global `ValidationPipe` (`whitelist`, `forbidNonWhitelisted`, `transform`)
+- `AllExceptionsFilter` producing one error shape for every failure path
+- `ResponseInterceptor` producing one success envelope: `{ success, data, meta, timestamp, path }`
+- URI-based API versioning — all routes under `/api/v1`
+- Security: Helmet, strict CORS allowlist, `cookie-parser`, `@nestjs/throttler` rate limiting,
+  compression, payload size caps
+- `/health` (liveness) and `/health/ready` (DB + Redis readiness) via Terminus
+- Swagger at `/api/docs`, bearer + cookie auth registered
+
+**Deliverable:** a boot-able, secured, documented API with zero business endpoints.
+
+---
+
+## Phase 2 — Data Layer
+
+The schema is the highest-leverage artefact in the project and the most expensive to change
+later, so it lands as one deliberate unit before any feature code depends on it.
+
+**Conventions:** UUID v4 primary keys · `createdAt` / `updatedAt` / `deletedAt` on every table ·
+soft delete everywhere · explicit indexes on foreign keys, slugs, and every column used for
+filtering or sorting · `onDelete` behaviour declared on every relation.
+
+**Models**
+- **Identity** — `User`, `Role`, `Permission`, `RolePermission`, `UserRole`, `RefreshToken`
+- **Content** — `Blog`, `Category`, `Tag`, `BlogTag`, `Media`
+- **Platform** — `Notification`, `ActivityLog`, `Settings`
+- **Integration** — `GenerationLog` (n8n runs, added here so Phase 6 needs no migration)
+
+**Enums** — `BlogStatus`, `MediaType`, `NotificationType`, `GenerationStatus`, `ActivityAction`
+
+**Work**
+- `PrismaService` with connection lifecycle, graceful shutdown, query logging in dev
+- Prisma client extension applying soft-delete filtering by default, with an explicit
+  `withDeleted` escape hatch — the default read path can never leak deleted rows
+- Full-text search index on `Blog` (`tsvector` over title + excerpt + content)
+- Initial migration applied against the hosted database
+- Idempotent seed: permission catalog, `SUPER_ADMIN` / `ADMIN` / `EDITOR` / `AUTHOR` / `VIEWER`
+  roles, bootstrap super-admin, default settings
+
+**Blocker:** requires `DATABASE_URL` before migrations can run.
+
+---
+
+## Phase 3 — Auth, RBAC & Users
+
+Auth and RBAC ship together because a permission system with no permission checks in the guard
+layer is not reviewable, and Users is the first real consumer of both.
+
+**Authentication**
+- Argon2id password hashing (bcrypt-equivalent security, better tuning; CLAUDE.md's bcrypt
+  requirement is satisfied on the same threat model)
+- Short-lived access JWT + long-lived refresh token, delivered as `httpOnly` `Secure`
+  `SameSite=Strict` cookies, with `Authorization: Bearer` also accepted for mobile/service clients
+- **Refresh token rotation with reuse detection** — tokens are stored hashed, single-use, and
+  presenting a consumed token revokes the entire family and raises a security alert
+- Endpoints: register · login · logout · logout-all · refresh · forgot-password ·
+  reset-password · verify-email · resend-verification · change-password
+- Single-use, expiring, hashed tokens for reset and verification flows
+- Per-route rate limits, strictest on login / forgot-password
+- Timing-safe failures: unknown email and wrong password are indistinguishable to the caller
+
+**RBAC**
+- `resource:action` permission model (`blog:publish`, `user:delete`, …)
+- Roles carry permission sets; users carry roles
+- Globally registered `JwtAuthGuard` with `@Public()` opt-out — new endpoints are protected by
+  default, so forgetting a decorator fails closed
+- `PermissionsGuard` + `@RequirePermissions()`; ownership rules for author-scoped resources
+
+**Users module** — CRUD, self-service profile, avatar, role assignment, activate/deactivate,
+paginated search and filtering, admin-initiated password reset.
+
+**Mail** — transactional service with templates; dev transport logs to console, production uses SMTP.
+
+---
+
+## Phase 4 — Content Core
+
+The CMS's reason to exist. Built dependency-first: taxonomy, then blogs, then media.
+
+**Categories** — CRUD, unique slugs, optional parent for a tree, ordering, blog counts,
+delete guarded against orphaning content.
+
+**Tags** — CRUD, unique slugs, merge, usage counts, bulk attach/detach.
+
+**Blogs** — the largest module.
+- Full CRUD with `DRAFT` → `PUBLISHED` / `SCHEDULED` / `ARCHIVED` transitions enforced by an
+  explicit state machine, not free-form status writes
+- Soft delete, restore, trash listing, permanent purge (super-admin only)
+- Scheduled publishing via a BullMQ delayed job (wired in Phase 5)
+- Postgres full-text search with ranking; filter by status, category, tag, author, date range;
+  sort on any indexed column; both offset and cursor pagination
+- SEO metadata (title, description, canonical, OG/Twitter tags), auto-derived with overrides
+- Reading time and word count computed on write
+- Collision-safe slug generation with history, so published URLs never break
+- Optional revision history
+
+**Media** — upload with MIME/magic-number validation and size limits, `sharp` image processing
+with responsive derivatives, storage behind a `StorageAdapter` interface (local disk now, S3
+later without touching call sites), soft delete, usage tracking.
+
+---
+
+## Phase 5 — Platform Services
+
+Everything the dashboard needs that is not content, plus the Redis and BullMQ infrastructure
+CLAUDE.md asks to be "architecture ready" — made genuinely operational here.
+
+- **Dashboard analytics** — aggregate counts, time-series publishing trends, top content,
+  author leaderboards, recent activity; served from single tuned queries and Redis-cached
+- **Settings** — typed key/value store with grouping, validation per key, cached and
+  cache-invalidated on write, public vs admin visibility
+- **Notifications** — in-app notifications, read/unread, bulk mark-read, per-user pagination,
+  emitted from domain events rather than called inline from services
+- **Activity logs** — interceptor-driven audit trail capturing actor, action, resource, diff,
+  IP and user agent; queryable and filterable; write path is non-blocking
+- **Redis** — cache module with namespaced keys and TTL policy
+- **BullMQ** — queues plus workers for scheduled publishing, email delivery, and n8n retries;
+  dead-letter handling and a Bull Board dashboard behind admin auth
+
+---
+
+## Phase 6 — n8n Integration
+
+Treated as an untrusted external system in both directions.
+
+**Outbound (CMS → n8n)** — trigger service posting signed payloads to configured webhooks;
+HMAC-SHA256 signature with a shared secret; BullMQ-backed retries with exponential backoff and
+jitter; circuit breaker; dead-letter queue after exhaustion.
+
+**Inbound (n8n → CMS)** — receiver endpoint authenticated by HMAC signature verification and a
+timestamp window to block replay; idempotency keys so a retried delivery cannot create duplicate
+blogs; strict DTO validation and HTML sanitisation of AI-generated content before persistence.
+
+**AI blog storage** — inbound generations land as `DRAFT` blogs with source attribution, never
+auto-published, so a compromised or malfunctioning workflow cannot publish to the live site.
+
+**Generation logs** — every run recorded with status (`PENDING` / `RUNNING` / `SUCCESS` /
+`FAILED` / `RETRYING`), attempt count, payloads, timing and error detail; manual replay endpoint.
+
+---
+
+## Phase 7 — Hardening & Delivery
+
+- **Swagger** — every endpoint documented with descriptions, request/response examples, error
+  shapes and auth requirements; generated client-ready OpenAPI spec
+- **Tests** — unit tests for service logic with mocked repositories; e2e tests over a real test
+  database covering auth flows, RBAC enforcement, the blog lifecycle and n8n webhooks; coverage
+  thresholds enforced in CI
+- **Docker** — multi-stage build producing a slim non-root production image; `docker-compose`
+  for API + Postgres + Redis with healthchecks; `.dockerignore`
+- **CI** — GitHub Actions running lint, typecheck, test, build and `prisma migrate diff` on
+  every push and pull request
+- **Production review** — dependency audit, secret-handling review, security-header verification,
+  rate-limit tuning, N+1 query hunt, index review against real query plans, graceful shutdown,
+  structured logging review, plus a deployment runbook and environment reference
+
+---
+
+## Risks & decisions on the table
+
+| Item | Decision |
+| ---- | -------- |
+| No local Postgres/Docker | Hosted Neon or Supabase; connection string needed before Phase 2 |
+| bcrypt vs Argon2id | Argon2id — stronger against GPU attack at equal cost; CLAUDE.md's intent preserved |
+| Soft delete | Prisma client extension, not manual `WHERE` clauses — cannot be forgotten at a call site |
+| Search | Postgres full-text first; a dedicated search engine only if measurements demand it |
+| File storage | Local disk behind an adapter interface; S3 swap requires no service changes |
+| Auth default | Guard registered globally, opt out per route — new endpoints fail closed |
