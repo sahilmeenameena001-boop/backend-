@@ -3,8 +3,6 @@
 **Status:** Phases 0–7 complete — feature-complete in code.
 **Outstanding:** migrations have not been applied to a database, so no SQL path has ever
 executed. See "What remains" at the end of this document.
-**Outstanding:** the migration has not been applied to a database, so nothing is yet
-verified against live Postgres.
 **Stack:** NestJS · TypeScript · PostgreSQL · Prisma · Redis · BullMQ · Docker
 
 ---
