@@ -37,8 +37,8 @@ decisions, and current progress.
 | 1     | Foundation & architecture                                    | ✅ Complete                             |
 | 2     | Data layer (Prisma schema, migrations, seed)                 | ✅ Authored — migration not yet applied |
 | 3     | Auth, RBAC & users                                           | ✅ Complete                             |
-| 4     | Content core (categories, tags, blogs, media)                | ⏳ Next                                 |
-| 5     | Platform services (dashboard, settings, notifications, logs) | Pending                                 |
+| 4     | Content core (categories, tags, blogs, media)                | ✅ Complete                             |
+| 5     | Platform services (dashboard, settings, notifications, logs) | ⏳ Next                                 |
 | 6     | n8n integration                                              | Pending                                 |
 | 7     | Hardening & delivery                                         | Pending                                 |
 

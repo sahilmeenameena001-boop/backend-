@@ -1,6 +1,6 @@
 # Enterprise CMS Backend — Implementation Plan
 
-**Status:** Phases 0–3 complete · Phase 4 pending approval
+**Status:** Phases 0–4 complete · Phase 5 pending approval
 **Outstanding:** the migration has not been applied to a database, so nothing is yet
 verified against live Postgres.
 **Stack:** NestJS · TypeScript · PostgreSQL · Prisma · Redis · BullMQ · Docker
@@ -265,7 +265,47 @@ paginated search and filtering, admin-initiated password reset.
 
 ---
 
-## Phase 4 — Content Core
+## Phase 4 — Content Core ✅
+
+**Verified:** 213 unit tests · 66 e2e tests · lint clean · typecheck clean · build clean.
+Still unverified against a live database.
+
+### Security decisions
+
+| Decision                                                                    | Reason                                                                                                                                      |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Uploads identified by **magic bytes**, never by `Content-Type` or extension | Both are client-supplied. Renaming `shell.php` to `photo.jpg` is the standard route from upload endpoint to remote code execution.          |
+| **SVG rejected outright**                                                   | An SVG is XML that can carry `<script>`. Serving user SVG from our own origin is stored XSS.                                                |
+| Images **re-encoded** through sharp                                         | Strips EXIF (including GPS coordinates a user did not mean to publish) and guarantees the stored bytes are a real image, not a polyglot.    |
+| `limitInputPixels` on decode                                                | A few-kilobyte PNG can declare gigapixel dimensions; a file-size limit alone does not catch a decompression bomb.                           |
+| HTML sanitised on **write**, allowlist not blocklist                        | The public site never has to sanitise at read time, and anything not explicitly permitted is dropped rather than needing to be anticipated. |
+| `target="_blank"` links forced to `rel="noopener"`                          | Otherwise the opened page can navigate ours through `window.opener`.                                                                        |
+| Unviewable drafts return **404, not 403**                                   | A 403 confirms that a draft exists at that id, leaking the existence of other authors' unpublished work.                                    |
+| Status **not settable** via PATCH                                           | Transitions carry side effects (`publishedAt` stamping, scheduling, archiving). A free-form status write skips them.                        |
+| Storage path resolution rejects anything outside the root                   | The single point where a key could become a traversal write.                                                                                |
+
+### Blog lifecycle
+
+The state machine is explicit and tested in isolation (26 tests). Notable rules:
+
+- **`publishedAt` is stamped once.** Republishing keeps the original date, so an edit months
+  later does not vault the post back to the top of the feed.
+- **Archived content cannot go straight back to published** — it returns to draft for review.
+- **Restoring from trash returns a draft**, not whatever status it held when deleted.
+- **Publishing empty content is refused**; it is almost always a mistake and it is
+  immediately public.
+
+### Notes
+
+`sanitize-html` is pinned to **2.14.0**. Version 2.17 depends on `htmlparser2@12`, which is
+ESM-only; Node 22+ can `require()` ESM but Jest's CommonJS runtime cannot, so the newer
+release breaks the test suite rather than the build.
+
+Full-text search is deliberately **not** implemented yet — filtering uses `contains`, which
+is correct but unranked. The `tsvector` index is a Phase 7 optimisation, to be driven by
+measurements against real data rather than added speculatively.
+
+## Phase 4 — Content Core (original plan)
 
 The CMS's reason to exist. Built dependency-first: taxonomy, then blogs, then media.
 

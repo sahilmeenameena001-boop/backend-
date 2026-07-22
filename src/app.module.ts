@@ -8,7 +8,11 @@ import { LoggerModule } from '@infrastructure/logger/logger.module';
 import { MailModule } from '@infrastructure/mail/mail.module';
 import { PrismaModule } from '@infrastructure/prisma/prisma.module';
 import { AuthModule } from '@modules/auth/auth.module';
+import { BlogsModule } from '@modules/blogs/blogs.module';
+import { CategoriesModule } from '@modules/categories/categories.module';
 import { HealthModule } from '@modules/health/health.module';
+import { MediaModule } from '@modules/media/media.module';
+import { TagsModule } from '@modules/tags/tags.module';
 import { UsersModule } from '@modules/users/users.module';
 
 @Module({
@@ -34,6 +38,10 @@ import { UsersModule } from '@modules/users/users.module';
 
     AuthModule,
     UsersModule,
+    CategoriesModule,
+    TagsModule,
+    BlogsModule,
+    MediaModule,
     HealthModule,
   ],
   providers: [
