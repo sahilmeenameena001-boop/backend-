@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import { ValidationPipe, VersioningType } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { type NestExpressApplication } from '@nestjs/platform-express';
@@ -58,8 +60,38 @@ export function configureApp(app: NestExpressApplication): AppConfigService {
   app.use(compression());
 
   // Bounded body size: an unbounded parser is a trivial memory-exhaustion vector.
-  app.use(express.json({ limit: config.bodyLimit }));
+  app.use(
+    express.json({
+      limit: config.bodyLimit,
+      // Retains the exact bytes received so webhook signatures can be verified against
+      // them. Re-serialising the parsed object yields different bytes for the same
+      // JSON — key order, spacing and number formatting all vary — and every signature
+      // would fail. Only kept for the webhook path, so ordinary requests do not carry
+      // a second copy of their body in memory.
+      verify: (req, _res, buf) => {
+        if (req.url?.includes('/webhooks/')) {
+          (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+        }
+      },
+    }),
+  );
   app.use(express.urlencoded({ extended: true, limit: config.bodyLimit }));
+
+  // Serves locally stored uploads. `index: false` prevents directory listing, and
+  // the long max-age is safe because stored keys are UUIDs — a file's bytes never
+  // change under the same URL.
+  app.useStaticAssets(join(process.cwd(), 'uploads'), {
+    prefix: '/uploads/',
+    index: false,
+    maxAge: '30d',
+    setHeaders: (res: express.Response) => {
+      // `nosniff` stops the browser second-guessing the declared content type, which
+      // is what turns a file that merely looks like markup into executable HTML in
+      // our own origin.
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Disposition', 'inline');
+    },
+  });
 
   // Trust the first proxy hop so `req.ip` reflects the real client behind a load
   // balancer — rate limiting and audit logs are worthless if every request appears

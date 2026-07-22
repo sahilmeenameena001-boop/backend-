@@ -1,0 +1,76 @@
+# Local development stack: API, Postgres and Redis.
+#
+# Postgres is exposed on 5433 rather than 5432 so it does not collide with an
+# installation already running on the host.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cms
+      POSTGRES_PASSWORD: cms_local_password
+      POSTGRES_DB: cms
+    ports:
+      - '5433:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # The API waits on this, so it cannot start before the database accepts
+      # connections and then crash-loop while Postgres finishes initialising.
+      test: ['CMD-SHELL', 'pg_isready -U cms -d cms']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # Bounded memory with LRU eviction: a cache that grows without limit will
+    # eventually be killed by the OOM killer, taking the cache with it anyway.
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - '6379:6379'
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      APP_URL: http://localhost:3000
+      # Inside the compose network there is no pooler, so both URLs point at Postgres
+      # directly — the pooled/direct split only matters with a hosted provider.
+      DATABASE_URL: postgresql://cms:cms_local_password@postgres:5432/cms
+      DIRECT_URL: postgresql://cms:cms_local_password@postgres:5432/cms
+      REDIS_URL: redis://redis:6379
+      CORS_ORIGINS: http://localhost:3000,http://localhost:3001
+      # Placeholders for local use only. Generate real values with
+      # `openssl rand -base64 48` before deploying anywhere reachable.
+      COOKIE_SECRET: ${COOKIE_SECRET:-local-development-cookie-secret-32-chars-min}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-development-access-secret-32-chars}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-local-development-refresh-secret-32-char}
+      SWAGGER_ENABLED: 'true'
+    ports:
+      - '3000:3000'
+    volumes:
+      - uploads:/app/uploads
+
+volumes:
+  postgres-data:
+  redis-data:
+  uploads:

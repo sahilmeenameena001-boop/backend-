@@ -91,7 +91,7 @@ describe('Authentication and authorisation (e2e)', () => {
       .useValue(prismaStub)
       .compile();
 
-    app = moduleRef.createNestApplication<NestExpressApplication>();
+    app = moduleRef.createNestApplication<NestExpressApplication>({ bodyParser: false });
     configureApp(app as NestExpressApplication);
     await app.init();
 

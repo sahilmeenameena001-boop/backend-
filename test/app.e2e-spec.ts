@@ -89,7 +89,7 @@ describe('Application (e2e)', () => {
       })
       .compile();
 
-    app = moduleRef.createNestApplication<NestExpressApplication>();
+    app = moduleRef.createNestApplication<NestExpressApplication>({ bodyParser: false });
     configureApp(app as NestExpressApplication);
     await app.init();
   });
@@ -213,12 +213,14 @@ describe('Application (e2e)', () => {
       expect(res.body.details.database.status).toBe('up');
     });
 
-    it('does not check the database on liveness', async () => {
-      // A failing liveness probe restarts the container, which cannot fix a database
-      // that is down and would turn an outage into a restart loop across all replicas.
+    it('checks nothing on liveness', async () => {
+      // A failing liveness probe gets the container killed. Neither a database outage
+      // nor memory pressure is fixed by a restart, so checking either here would turn
+      // a recoverable incident into a restart loop across every replica.
       const res = await api().get('/api/health').expect(200);
 
-      expect(res.body.details.database).toBeUndefined();
+      expect(res.body.status).toBe('ok');
+      expect(res.body.details).toEqual({});
     });
   });
 

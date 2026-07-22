@@ -87,6 +87,33 @@ export const envSchema = z
       .default('false')
       .transform((value) => value === 'true'),
 
+    // ---- Health ----
+    /// Heap ceiling for the readiness probe, in MB. Depends on the container's memory
+    /// limit, which the application cannot discover, so it is configured rather than
+    /// guessed. Deliberately not applied to liveness — see HealthController.
+    HEALTH_MEMORY_HEAP_MB: z.coerce.number().int().positive().default(1024),
+
+    // ---- Cache and queue ----
+    /// Optional. Without it the cache falls back to an in-process map and queued work
+    /// runs inline, which is correct for a single instance but not shared across replicas.
+    REDIS_URL: z.string().optional(),
+    CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(300),
+    /// Runs the due-post publisher in this instance. Disable on all but one replica if
+    /// you would rather not rely on the publisher being idempotent.
+    SCHEDULER_ENABLED: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
+
+    // ---- n8n integration ----
+    N8N_WEBHOOK_URL: z.url().optional(),
+    /// Shared secret for HMAC signing in both directions. Required to use the integration.
+    N8N_WEBHOOK_SECRET: z.string().min(32).optional(),
+    N8N_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
+    N8N_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(10).default(3),
+    /// How far an inbound signature timestamp may be from now, in seconds. Bounds replay.
+    N8N_SIGNATURE_TOLERANCE_SECONDS: z.coerce.number().int().positive().default(300),
+
     // ---- Mail ----
     MAIL_FROM: z.email().default('no-reply@example.com'),
     MAIL_HOST: z.string().optional(),

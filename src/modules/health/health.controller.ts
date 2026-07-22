@@ -9,6 +9,8 @@ import {
 
 import { Public } from '@common/decorators/public.decorator';
 import { RawResponse } from '@common/decorators/raw-response.decorator';
+import { AppConfigService } from '@config/app-config.service';
+import { CacheHealthIndicator } from '@infrastructure/cache/cache.health';
 import { PrismaHealthIndicator } from '@infrastructure/prisma/prisma.health';
 
 /**
@@ -27,6 +29,8 @@ export class HealthController {
     private readonly health: HealthCheckService,
     private readonly memory: MemoryHealthIndicator,
     private readonly database: PrismaHealthIndicator,
+    private readonly cache: CacheHealthIndicator,
+    private readonly config: AppConfigService,
   ) {}
 
   @Get()
@@ -36,15 +40,16 @@ export class HealthController {
   @ApiOperation({
     summary: 'Liveness probe',
     description:
-      'Reports whether the process is running and has not exhausted memory. Never checks ' +
-      'external dependencies — a failing database must not cause the container to be killed ' +
-      'and restarted, which would not fix anything.',
+      'Answers only the question a liveness probe should ask: is this process still able ' +
+      'to serve a request? It checks no dependency and no resource threshold, because a ' +
+      'failing liveness probe gets the container killed — and neither a database outage ' +
+      'nor a moment of memory pressure is fixed by a restart. Both would instead turn a ' +
+      'recoverable incident into a restart loop across every replica. Resource and ' +
+      'dependency health belong on /health/ready, which drains an instance without ' +
+      'killing it.',
   })
   liveness(): Promise<HealthCheckResult> {
-    return this.health.check([
-      () => this.memory.checkHeap('memory_heap', 512 * 1024 * 1024),
-      () => this.memory.checkRSS('memory_rss', 1024 * 1024 * 1024),
-    ]);
+    return this.health.check([]);
   }
 
   @Get('ready')
@@ -54,14 +59,17 @@ export class HealthController {
   @ApiOperation({
     summary: 'Readiness probe',
     description:
-      'Reports whether the instance can serve traffic. Database and Redis checks are added ' +
-      'in later phases; failing readiness removes the instance from the load balancer without ' +
-      'restarting it.',
+      'Reports whether this instance can serve traffic: database reachable, cache ' +
+      'reachable, memory within budget. Failing readiness removes the instance from the ' +
+      'load balancer without restarting it, so it can recover and rejoin.',
   })
   readiness(): Promise<HealthCheckResult> {
     return this.health.check([
-      () => this.memory.checkHeap('memory_heap', 512 * 1024 * 1024),
+      // Threshold is configurable because the right value depends on the container's
+      // memory limit, which the application cannot know.
+      () => this.memory.checkHeap('memory_heap', this.config.healthMemoryHeapBytes),
       () => this.database.check('database'),
+      () => this.cache.check('cache'),
     ]);
   }
 }

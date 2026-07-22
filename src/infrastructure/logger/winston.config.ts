@@ -111,8 +111,17 @@ const developmentFormat = format.combine(
 
     const scope = typeof context === 'string' ? ` [${context}]` : '';
     const trace = typeof requestId === 'string' ? ` (${requestId.slice(0, 8)})` : '';
+
+    // Winston tracks level, raw message and splat under symbol keys on the same
+    // object. Spreading `info` carries them into `rest`, and inspecting that prints
+    // `Symbol(level)` and `Symbol(splat)` on every line — noise that buries the
+    // metadata a reader actually wants. Only string keys are shown.
+    const meta = Object.fromEntries(
+      Object.entries(rest).filter(([key]) => key !== 'service' && key !== 'timestamp'),
+    );
+
     const extra =
-      Object.keys(rest).length > 0 ? ` ${inspect(rest, { depth: 3, colors: true })}` : '';
+      Object.keys(meta).length > 0 ? ` ${inspect(meta, { depth: 3, colors: true })}` : '';
     const error = typeof stack === 'string' ? `\n${stack}` : '';
 
     return `${String(timestamp)} ${level}${scope}${trace} ${String(message)}${extra}${error}`;

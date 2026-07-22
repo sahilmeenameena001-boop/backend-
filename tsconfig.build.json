@@ -1,4 +1,18 @@
 {
   "extends": "./tsconfig.json",
-  "exclude": ["node_modules", "test", "dist", "coverage", "**/*spec.ts"]
+  "compilerOptions": {
+    // Pinned explicitly. The base config includes `prisma/` and `test/` so they are
+    // typechecked, but that widens the inferred common root and emits `dist/src/...`
+    // instead of `dist/...` — which silently breaks `start:prod` and the Docker CMD.
+    "rootDir": "src"
+  },
+  "exclude": [
+    "node_modules",
+    "test",
+    "dist",
+    "coverage",
+    "prisma",
+    "prisma.config.ts",
+    "**/*spec.ts"
+  ]
 }

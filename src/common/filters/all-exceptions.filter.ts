@@ -59,6 +59,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const request = http.getRequest<Request>();
     const response = http.getResponse<Response>();
 
+    // A failing health check is returned in Terminus' own shape. `@RawResponse` only
+    // governs the success interceptor, so without this an unready instance would
+    // answer its probe with our envelope — which Kubernetes, Docker healthchecks and
+    // uptime monitors cannot parse, turning a degraded instance into an opaque one.
+    if (this.isHealthCheckFailure(exception)) {
+      const payload = (exception as HttpException).getResponse();
+
+      response.status((exception as HttpException).getStatus()).json(payload);
+      return;
+    }
+
     const normalised = this.normalise(exception);
 
     // 5xx means we broke something and need the stack; 4xx is the client being told
@@ -85,6 +96,23 @@ export class AllExceptionsFilter implements ExceptionFilter {
     };
 
     response.status(normalised.status).json(body);
+  }
+
+  /** Recognises the `{ status, info, error, details }` document Terminus produces. */
+  private isHealthCheckFailure(exception: unknown): boolean {
+    if (!(exception instanceof HttpException)) {
+      return false;
+    }
+
+    const payload = exception.getResponse();
+
+    return (
+      typeof payload === 'object' &&
+      payload !== null &&
+      'status' in payload &&
+      'details' in payload &&
+      (payload as { status: unknown }).status === 'error'
+    );
   }
 
   private normalise(exception: unknown): NormalisedError {

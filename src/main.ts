@@ -13,6 +13,12 @@ async function bootstrap(): Promise<void> {
     // Buffered until Winston is installed in `configureApp`, so early framework
     // messages are not emitted in a different format from everything that follows.
     bufferLogs: true,
+    // Nest registers its own body parser before any `app.use()` middleware. That
+    // parser consumes the request stream, so the one configured in `configureApp` —
+    // the one whose `verify` hook captures the raw bytes — would never see a body,
+    // and every webhook signature would fail to verify. Disabling it here leaves a
+    // single parser, ours, in the chain.
+    bodyParser: false,
   });
 
   const config = configureApp(app);

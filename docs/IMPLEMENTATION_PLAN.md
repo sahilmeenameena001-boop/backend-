@@ -1,6 +1,8 @@
 # Enterprise CMS Backend — Implementation Plan
 
-**Status:** Phases 0–4 complete · Phase 5 pending approval
+**Status:** Phases 0–7 complete — feature-complete in code.
+**Outstanding:** migrations have not been applied to a database, so no SQL path has ever
+executed. See "What remains" at the end of this document.
 **Outstanding:** the migration has not been applied to a database, so nothing is yet
 verified against live Postgres.
 **Stack:** NestJS · TypeScript · PostgreSQL · Prisma · Redis · BullMQ · Docker
@@ -333,7 +335,83 @@ later without touching call sites), soft delete, usage tracking.
 
 ---
 
-## Phase 5 — Platform Services
+## Phases 5–7 ✅
+
+**Verified:** 228 unit tests · 66 e2e tests · lint clean · typecheck clean · build clean ·
+`prisma validate` clean · the real server boots and was exercised over HTTP.
+
+### Verified against a running server
+
+Not just unit-tested — these were checked against `node dist/main.js`:
+
+| Behaviour                                     | Result                                  |
+| --------------------------------------------- | --------------------------------------- |
+| Unauthenticated dashboard request             | 401, fail-closed                        |
+| n8n webhook with the integration unconfigured | 503 refused, **not** waved through      |
+| n8n webhook, no signature                     | 401                                     |
+| n8n webhook, wrong signature                  | 401                                     |
+| n8n webhook, **valid** signature              | Passed the guard, reached the service   |
+| n8n webhook, valid signature + tampered body  | 401                                     |
+| n8n webhook, valid signature 15 minutes old   | 401, replay window enforced             |
+| Unreachable database                          | 503 `EXTERNAL_SERVICE_ERROR`, not a 500 |
+| Liveness during a database outage             | 200 — correctly indifferent             |
+| Readiness during a database outage            | 503 in Terminus' raw shape              |
+| Scheduled publisher with no database          | Logged and continued; no crash          |
+
+### Five defects found by actually running it
+
+1. **Nest's built-in body parser consumed the request stream first**, so the `verify` hook
+   that captures raw bytes never ran and _every_ webhook signature would have failed.
+   Fixed with `bodyParser: false` at application creation.
+2. **`dist/main.js` was emitted at `dist/src/main.js`.** Adding `prisma/` to `tsconfig`
+   widened the inferred common root, silently breaking `npm run start:prod` and the Docker
+   `CMD`. Fixed by pinning `rootDir` in `tsconfig.build.json`.
+3. **`rm -rf dist` produced a no-op build.** `.tsbuildinfo` lived outside `dist`, so
+   incremental compilation believed everything was current and emitted nothing — surfacing
+   only as `MODULE_NOT_FOUND` at runtime. Fixed by moving the file into `dist`.
+4. **A failing readiness probe returned the API envelope**, which orchestrators cannot
+   parse. `@RawResponse` governs only the success interceptor, not the exception filter.
+5. **Dev logs printed `Symbol(level)` and `Symbol(splat)` on every line**, burying the
+   metadata a reader wants.
+
+### Design decisions
+
+| Decision                                          | Reason                                                                                                                                                                                            |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Liveness checks **nothing**                       | A failing liveness probe kills the container. Neither a database outage nor memory pressure is fixed by a restart; checking them there turns an incident into a restart loop across all replicas. |
+| Cache degrades to in-process                      | No Redis needed to run the app, and a Redis outage costs performance rather than availability. Logged loudly, since it is not shared between replicas.                                            |
+| Scheduled publisher runs on every replica         | The operation is one `updateMany` filtered on `status = SCHEDULED`, so it is idempotent — concurrent runs race harmlessly and no distributed lock is needed.                                      |
+| Audit trail via interceptor + `@Audit`            | A `record()` call inside each service method is exactly the thing omitted from whatever gets added in a hurry.                                                                                    |
+| Audit writes never throw                          | Publishing a blog must not fail because the log table was briefly unavailable.                                                                                                                    |
+| Webhooks **refuse** when unconfigured             | An endpoint that accepts unsigned callbacks because a secret is missing is worse than one that is off.                                                                                            |
+| Timestamp is part of the signed material          | Signing the body alone lets a captured request be replayed forever with a fresh timestamp.                                                                                                        |
+| Signature failures report no reason               | Telling a caller whether the timestamp was stale or the HMAC wrong helps them iterate toward a forgery.                                                                                           |
+| AI content lands as a **draft**                   | A compromised or malfunctioning workflow must not be able to publish to the live site. Opt-in via `blog.autoPublishAiContent`.                                                                    |
+| Settings filtered public/private **in the query** | A bug in a later `.filter()` would leak SMTP credentials to an unauthenticated endpoint.                                                                                                          |
+
+---
+
+## What remains
+
+**One thing, and it is not code:** the migration has never been applied, so no query in this
+codebase has executed against Postgres. Everything is verified against stubs and a live HTTP
+server, but the SQL layer is unexercised.
+
+To close it:
+
+```bash
+# 1. Put a working connection string in .env (see docs/DEPLOYMENT.md)
+npm run db:migrate:deploy
+npm run db:seed
+npm run start:dev
+```
+
+Then the natural next step is an integration suite that runs against a real test database —
+the current e2e suite deliberately stubs Prisma so it stays hermetic.
+
+---
+
+## Phase 5 — Platform Services (original plan)
 
 Everything the dashboard needs that is not content, plus the Redis and BullMQ infrastructure
 CLAUDE.md asks to be "architecture ready" — made genuinely operational here.

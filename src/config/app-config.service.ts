@@ -184,6 +184,60 @@ export class AppConfigService {
     return this.get('AUTH_REQUIRE_EMAIL_VERIFICATION');
   }
 
+  // ---- Health ----
+
+  get healthMemoryHeapBytes(): number {
+    return this.get('HEALTH_MEMORY_HEAP_MB') * 1024 * 1024;
+  }
+
+  // ---- Cache and scheduling ----
+
+  get redisUrl(): string | undefined {
+    return this.get('REDIS_URL');
+  }
+
+  get cacheTtlSeconds(): number {
+    return this.get('CACHE_TTL_SECONDS');
+  }
+
+  get schedulerEnabled(): boolean {
+    return this.get('SCHEDULER_ENABLED');
+  }
+
+  // ---- n8n ----
+
+  get n8n(): {
+    webhookUrl: string | undefined;
+    secret: string | undefined;
+    timeoutMs: number;
+    maxAttempts: number;
+    signatureToleranceSeconds: number;
+    isConfigured: boolean;
+  } {
+    const webhookUrl = this.get('N8N_WEBHOOK_URL');
+    const secret = this.get('N8N_WEBHOOK_SECRET');
+
+    return {
+      webhookUrl,
+      secret,
+      timeoutMs: this.get('N8N_TIMEOUT_MS'),
+      maxAttempts: this.get('N8N_MAX_ATTEMPTS'),
+      signatureToleranceSeconds: this.get('N8N_SIGNATURE_TOLERANCE_SECONDS'),
+      isConfigured: Boolean(secret),
+    };
+  }
+
+  /** Throws rather than silently accepting unsigned webhooks. */
+  get n8nSecret(): string {
+    const secret = this.get('N8N_WEBHOOK_SECRET');
+
+    if (!secret) {
+      throw new Error('N8N_WEBHOOK_SECRET is not configured — the n8n integration is disabled.');
+    }
+
+    return secret;
+  }
+
   // ---- Mail ----
 
   get mail(): {
